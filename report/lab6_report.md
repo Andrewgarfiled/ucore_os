@@ -723,53 +723,9 @@ FIFO 实现简单，适合顺序批处理，但在交互式场景中响应较差
 | FIFO 测试输出与 RR 无明显差异 | 固定空循环时间太短，未超过时间片 | 改为基于 `gettime_msec()` 的 300ms 忙等，确保 RR 触发抢占 |
 | `make qemu` 运行完成后持续打印 tick | 普通 QEMU 不定义 DEBUG_GRADE，`init_main` 在结束后保持睡眠 | 属于正常现象，使用 `make grade` 或 Ctrl-A X 退出 |
 
-## 10 测试与验证
 
-### 10.1 构建和运行
 
-在 WSL Linux 环境中，确保 RISC-V 工具链加入 PATH 后执行：
-
-```bash
-make grade
-```
-
-评分脚本会：
-
-1. 复制项目到临时目录；
-2. 注入 `test_lab6.c`；
-3. 分别运行 RR 调度测试和 Stride 调度测试；
-4. 运行 `priority` 用户程序；
-5. 检查内核初始化、内存和调度相关输出。
-
-### 10.2 实际结果
-
-```text
-lab6 injection complete
-priority:                (10.7s)
-  -check result:
-    -RR Scheduler:         OK
-    -Stride Scheduler:     OK
-  OK
-  -check output:           OK
-Total Score: 60/60
-```
-
-`priority` 测试中也观察到：
-
-```text
-set priority to 6
-main: fork ok,now need to wait pids.
-set priority to 5
-set priority to 4
-set priority to 3
-set priority to 2
-set priority to 1
-main: wait pids over
-all user-mode processes have quit.
-init check memory pass.
-```
-
-## 11 重要知识点与 OS 原理对照
+## 10 重要知识点与 OS 原理对照
 
 | 实验知识点 | 对应 OS 原理 | 含义、关系与差异 |
 |---|---|---|
@@ -777,24 +733,9 @@ init check memory pass.
 | RR 时间片轮转 | 时间片/抢占式调度 | 实验通过时钟中断递减时间片并设置 `need_resched` 实现轮转；原理一致，差异是 ucore 只在单核、简单时间片下实现。 |
 | Stride 与斜堆 | 比例公平调度、优先队列 | 实验用 `stride += BIG_STRIDE / priority` 和斜堆实现长期比例公平；原理中的公平调度更复杂，通常结合 CFS、虚拟运行时间、红黑树等机制。 |
 
-## 12 本实验未覆盖的重要 OS 原理
+## 11 本实验未覆盖的重要 OS 原理
 
 1. **多核调度与负载均衡**：实验只有一个全局运行队列和单核上下文，未涉及每核 runqueue、锁、迁移、亲和性和负载均衡。
 2. **实时调度与优先级反转**：实验没有截止时间、实时优先级、优先级继承和优先级反转处理。
-3. **高级公平调度与文件/IO 调度**：实验未实现 CFS、磁盘 IO 调度、文件系统缓冲区和持久化模型，Challenge 2 的 CFS 也未实现。
+3. **高级公平调度与文件/IO 调度**：实验未实现 CFS、磁盘 IO 调度、文件系统缓冲区和持久化模型
 
-## 13 实验总结
-
-Lab6 在 Lab5 用户进程的基础上完成了处理器调度的框架化实现：
-
-- 通过 `sched_class` 将调度策略从通用调度流程中解耦；
-- 实现了时间片轮转的 RR 调度器；
-- 实现了基于斜堆优先队列的 Stride 调度器；
-- 增加了编译时可选的 FIFO Challenge 1 调度器；
-- 通过 `alloc_proc()`、`interrupt_handler()`、`wakeup_proc()` 和 `schedule()` 把调度字段、时钟节拍、运行队列和上下文切换连成完整闭环。
-
-实验结果表明，Stride 调度能够根据优先级分配 CPU 时间，RR 能够在进程之间按时间片轮转，FIFO 在非抢占语义下按到达顺序运行。最终 `make grade` 得分为：
-
-```text
-Total Score: 60/60
-```
