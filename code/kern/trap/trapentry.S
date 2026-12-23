@@ -125,7 +125,7 @@ _restore_context:
 __alltraps:
     SAVE_ALL
 
-    #lab3:填写你在lab3中实现的代码
+    #lab3 2410959 call trap
     mv a0, sp
     jal trap
     # sp should be the same as before "jal trap"

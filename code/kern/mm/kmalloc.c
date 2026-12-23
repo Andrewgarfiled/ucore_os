@@ -78,8 +78,7 @@ static slob_t *slobfree = &arena;
 static bigblock_t *bigblocks;
 
 // SLOB 从页分配器申请到的页数。order-0 的页 slob_free 只并回 arena，
-// 不会还给页分配器，所以这个计数只会增加——正好用来抵消它带来的
-// nr_free_pages 差量，从而让"进程是否漏页"的检查保持精确。
+// 不会还给页分配器，因此用该计数抵消内存检查中的 nr_free_pages 差量。
 static size_t slob_pages = 0;
 
 size_t

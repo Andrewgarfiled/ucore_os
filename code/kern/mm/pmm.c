@@ -87,9 +87,10 @@ size_t nr_free_pages(void)
     return ret;
 }
 
-//lab2 请补充你在lab2中的代码
+//lab2 2411966 page_init
 static void
-page_init(void) {
+page_init(void)
+{
     extern char end[];
     uint64_t mem_base = get_memory_base();
     uint64_t mem_size = get_memory_size();
@@ -99,15 +100,17 @@ page_init(void) {
 
     va_pa_offset = PHYSICAL_MEMORY_OFFSET;
 
-    if (mem_base == 0 || mem_size == 0) {
+    if (mem_base == 0 || mem_size == 0)
+    {
         panic("page_init: invalid memory range from DTB "
               "(base=0x%016lx, size=0x%016lx)",
-              mem_base, mem_size);
+              (unsigned long)mem_base, (unsigned long)mem_size);
     }
 
     mem_end = mem_base + mem_size;
     npage = PPN(mem_end);
-    if (npage <= nbase) {
+    if (npage <= nbase)
+    {
         panic("page_init: physical memory too small "
               "(npage=%lu, nbase=%lu)",
               (unsigned long)npage, (unsigned long)nbase);
@@ -115,7 +118,8 @@ page_init(void) {
 
     pages = (struct Page *)ROUNDUP((uintptr_t)end, PGSIZE);
 
-    for (size_t i = 0; i < npage - nbase; i++) {
+    for (size_t i = 0; i < npage - nbase; i++)
+    {
         pages[i].ref = 0;
         pages[i].flags = 0;
         pages[i].property = 0;
@@ -124,24 +128,21 @@ page_init(void) {
 
     cprintf("Physical memory: base=0x%016lx size=0x%016lx "
             "end=0x%016lx npage=%lu\n",
-            mem_base, mem_size, mem_end, (unsigned long)npage);
+            (unsigned long)mem_base, (unsigned long)mem_size,
+            (unsigned long)mem_end, (unsigned long)npage);
 
     freemem = PADDR((uintptr_t)pages) +
               (npage - nbase) * sizeof(struct Page);
     freemem = ROUNDUP(freemem, PGSIZE);
 
-    if (freemem >= mem_end) {
+    if (freemem >= mem_end)
+    {
         cprintf("page_init: no complete free pages after kernel and pages[]\n");
         return;
     }
 
     free_n = (mem_end - freemem) / PGSIZE;
     init_memmap(pa2page(freemem), free_n);
-}
-
-static void enable_paging(void)
-{
-    write_csr(satp, 0x8000000000000000 | (boot_pgdir_pa >> RISCV_PGSHIFT));
 }
 
 // boot_map_segment - setup&enable the paging mechanism
@@ -278,15 +279,17 @@ struct Page *get_page(pde_t *pgdir, uintptr_t la, pte_t **ptep_store)
 static inline void page_remove_pte(pde_t *pgdir, uintptr_t la, pte_t *ptep)
 {
     if (*ptep & PTE_V)
-    {
-        struct Page *page = pte2page(*ptep);
-        page_ref_dec(page);
-        if (page_ref(page) == 0)
-        {
+    { //(1) check if this page table entry is
+        struct Page *page =
+            pte2page(*ptep); //(2) find corresponding page to pte
+        page_ref_dec(page);  //(3) decrease page reference
+        if (page_ref(page) ==
+            0)
+        { //(4) and free this page when page reference reachs 0
             free_page(page);
         }
-        *ptep = 0;
-        tlb_invalidate(pgdir, la);
+        *ptep = 0;                 //(5) clear second page table entry
+        tlb_invalidate(pgdir, la); //(6) flush tlb
     }
 }
 
@@ -329,12 +332,8 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
             pd0 = page2kva(pde2page(pde1));
             free_pd0 = 1;
 
-            // 注意：这里必须遍历整个 1GB 区间，不能用 end 截断。
-            // 进入 exit_range 前 unmap_range 已经把该 mm 的所有页表项清空，
-            // 所以任何一个 pde0 只要对应 PT 已空就可以释放。
-            // 反之若被 end 截断，同一 1GB 区间里的多个 vma 会在处理第一个
-            // vma 时就把 PD 页释放掉并清零 pgdir[PDX1]，后面 vma 的 PT 页
-            // 就再也找不到，造成内存泄漏。
+            // 必须遍历整个 1GB 区间。unmap_range 已经清空该 mm 的所有页表项，
+            // 因此只要对应页表为空就可以释放，不能被当前 VMA 的 end 截断。
             for (int i = 0; i < NPTEENTRY; i++)
             {
                 if (pd0[i] & PTE_V)
@@ -357,7 +356,6 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
                 }
                 if (pd0[i] & PTE_V)
                 {
-                    // 还有仍然有效的页表，PD 本身必须保留
                     free_pd0 = 0;
                 }
             }
@@ -372,11 +370,44 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
     } while (d1start != 0 && d1start < end);
 }
 
+//lab4 page_remove
+void page_remove(pde_t *pgdir, uintptr_t la)
+{
+    pte_t *ptep = get_pte(pgdir, la, 0);
+    if (ptep != NULL)
+    {
+        page_remove_pte(pgdir, la, ptep);
+    }
+}
 
-//lab5 function3 2412168
-// copy_range - 把 from 页表里 [start, end) 的映射逐页复制到 to 页表
-//   share == false : 新分配页并拷内容（普通 fork）
-//   share == true  : 只把源页映射到 to（COW / 共享场景，本实验未启用）
+//lab4 page_insert
+int page_insert(pde_t *pgdir, struct Page *page, uintptr_t la, uint32_t perm)
+{
+    pte_t *ptep = get_pte(pgdir, la, 1);
+    if (ptep == NULL)
+    {
+        return -E_NO_MEM;
+    }
+
+    // 同一个页重新映射时只更新权限，不增加引用计数。
+    if (*ptep & PTE_V)
+    {
+        if (pte2page(*ptep) == page)
+        {
+            *ptep = pte_create(page2ppn(page), perm);
+            tlb_invalidate(pgdir, la);
+            return 0;
+        }
+        page_remove_pte(pgdir, la, ptep);
+    }
+
+    page_ref_inc(page);
+    *ptep = pte_create(page2ppn(page), perm);
+    tlb_invalidate(pgdir, la);
+    return 0;
+}
+
+//lab5 2412168 copy_range
 int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool share)
 {
     assert(start % PGSIZE == 0 && end % PGSIZE == 0);
@@ -384,31 +415,25 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
 
     do
     {
-        // 在父进程页表里找 start 对应的页表项
         pte_t *ptep = get_pte(from, start, 0);
         if (ptep == NULL)
         {
-            // 这一整张页表都不存在，直接跳到下一张页表的起点
             start = ROUNDDOWN(start + PTSIZE, PTSIZE);
             continue;
         }
 
-        // 该页表项有效，才需要复制
         if (*ptep & PTE_V)
         {
-            // 在子进程页表里找到/新建对应的页表项
             pte_t *nptep = get_pte(to, start, 1);
             if (nptep == NULL)
             {
                 return -E_NO_MEM;
             }
 
-            // 继承原页面的权限位
             uint32_t perm = (*ptep & PTE_USER);
 
             if (share)
             {
-                // 共享：把同一个物理页映射到子进程页表，引用计数加一
                 struct Page *page = pte2page(*ptep);
                 if (page_insert(to, page, start, perm) != 0)
                 {
@@ -417,7 +442,6 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
             }
             else
             {
-                // 复制：给子进程新分配一页，把父进程页内容整页拷过来
                 struct Page *page = pte2page(*ptep);
                 struct Page *npage = alloc_page();
                 if (npage == NULL)
@@ -439,45 +463,6 @@ int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool shar
     return 0;
 }
 
-
-//lab4 请补充你在lab4中的代码
-// page_remove - remove the mapping for linear address la (idempotent)
-void page_remove(pde_t *pgdir, uintptr_t la)
-{
-    pte_t *ptep = get_pte(pgdir, la, 0);
-    if (ptep != NULL)
-    {
-        page_remove_pte(pgdir, la, ptep);
-    }
-}
-
-// page_insert - map page at linear address la with permission perm
-int page_insert(pde_t *pgdir, struct Page *page, uintptr_t la, uint32_t perm)
-{
-    pte_t *ptep = get_pte(pgdir, la, 1);
-    if (ptep == NULL)
-    {
-        return -E_NO_MEM;
-    }
-
-    // Re-mapping the same page only updates permissions; the reference count
-    // must not grow in this case.
-    if (*ptep & PTE_V)
-    {
-        if (pte2page(*ptep) == page)
-        {
-            *ptep = pte_create(page2ppn(page), perm);
-            tlb_invalidate(pgdir, la);
-            return 0;
-        }
-        page_remove_pte(pgdir, la, ptep);
-    }
-
-    page_ref_inc(page);
-    *ptep = pte_create(page2ppn(page), perm);
-    tlb_invalidate(pgdir, la);
-    return 0;
-}
 
 
 // invalidate a TLB entry, but only if the page tables being
@@ -678,12 +663,7 @@ static int get_pgtable_items(size_t left, size_t right, size_t start,
     return 0;
 }
 
-// print_pgdir - 打印内核页目录的映射情况（Sv39 三级页表）
-// 关键：Sv39 的页表项分两种——
-//   * 表项（指向下一级页表）：只置 V（本内核还用 U），R/W/X 全为 0
-//   * 叶子项（真正的映射）：R/X 至少一个置位，本级即可映射，不再下钻
-// 内核自己的 boot_page_table_sv39 在第 2 级就放了一个 1GB 叶子，
-// 直接把它当页表指针解引用会读到物理内存乱数据。
+// 打印 Sv39 页表映射，区分表项与叶子项。
 #define PTE_LEAF (PTE_R | PTE_X)
 
 void print_pgdir(void)
@@ -692,7 +672,6 @@ void print_pgdir(void)
 
     pde_t *pgdir = boot_pgdir_va;
 
-    // 第 2 级：PDX1，每项覆盖 PDSIZE (1GB)
     for (size_t i1 = 0; i1 < NPTEENTRY; i1++)
     {
         pde_t pde1 = pgdir[i1];
@@ -701,7 +680,6 @@ void print_pgdir(void)
             continue;
         }
 
-        // Sv39 虚拟地址只有 [38:0]，高位是第 38 位的符号扩展
         uintptr_t base1 = (uintptr_t)i1 << PDX1SHIFT;
         if (base1 & (1UL << 38))
         {
@@ -719,7 +697,6 @@ void print_pgdir(void)
 
         pde_t *pd0 = (pde_t *)KADDR(PDE_ADDR(pde1));
 
-        // 第 1 级：PDX0，每项覆盖 PTSIZE (2MB)
         for (size_t i0 = 0; i0 < NPTEENTRY; i0++)
         {
             pde_t pde0 = pd0[i0];
@@ -741,7 +718,6 @@ void print_pgdir(void)
 
             pte_t *pt = (pte_t *)KADDR(PDE_ADDR(pde0));
 
-            // 第 0 级：PTX，每项 4KB，用 get_pgtable_items 合并同权限的连续区间
             size_t k = 0;
             while (k < NPTEENTRY)
             {

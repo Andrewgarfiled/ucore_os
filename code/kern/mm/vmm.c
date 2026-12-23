@@ -34,31 +34,6 @@
      void check_pgfault(void);
 */
 
-//lab4代码 lab5中【无用】
-// szx func : print_vma and print_mm
-void print_vma(char *name, struct vma_struct *vma)
-{
-    cprintf("-- %s print_vma --\n", name);
-    cprintf("   mm_struct: %p\n", vma->vm_mm);
-    cprintf("   vm_start,vm_end: %x,%x\n", vma->vm_start, vma->vm_end);
-    cprintf("   vm_flags: %x\n", vma->vm_flags);
-    cprintf("   list_entry_t: %p\n", &vma->list_link);
-}
-
-//lab4代码 lab5中【无用】
-void print_mm(char *name, struct mm_struct *mm)
-{
-    cprintf("-- %s print_mm --\n", name);
-    cprintf("   mmap_list: %p\n", &mm->mmap_list);
-    cprintf("   map_count: %d\n", mm->map_count);
-    list_entry_t *list = &mm->mmap_list;
-    for (int i = 0; i < mm->map_count; i++)
-    {
-        list = list_next(list);
-        print_vma(name, le2vma(list, list_link));
-    }
-}
-
 static void check_vmm(void);
 static void check_vma_struct(void);
 
@@ -227,9 +202,7 @@ out:
     return ret;
 }
 
-//lab5 function3 YOUR CODE 
-// dup_mmap - 按 vma 粒度复制父进程的地址空间到子进程
-// 每个 vma 先在 to 里登记一份相同的区间和权限，再逐页复制实际内容
+//lab5 2412168 dup_mmap
 int dup_mmap(struct mm_struct *to, struct mm_struct *from)
 {
     assert(to != NULL && from != NULL);
@@ -239,7 +212,6 @@ int dup_mmap(struct mm_struct *to, struct mm_struct *from)
     {
         struct vma_struct *vma = le2vma(le, list_link);
 
-        // 复制 vma：区间和权限保持一致
         struct vma_struct *nvma = vma_create(vma->vm_start, vma->vm_end, vma->vm_flags);
         if (nvma == NULL)
         {
@@ -247,8 +219,6 @@ int dup_mmap(struct mm_struct *to, struct mm_struct *from)
         }
         insert_vma_struct(to, nvma);
 
-        // 复制这个区间内实际页面的映射
-        // share = 0：新分配物理页并拷贝内容（普通 fork）
         bool share = 0;
         if (copy_range(to->pgdir, from->pgdir, vma->vm_start, vma->vm_end, share) != 0)
         {
@@ -257,8 +227,6 @@ int dup_mmap(struct mm_struct *to, struct mm_struct *from)
     }
     return 0;
 }
-
-
 
 void exit_mmap(struct mm_struct *mm)
 {

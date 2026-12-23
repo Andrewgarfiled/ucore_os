@@ -15,8 +15,10 @@
 #include <sched.h>
 #include <sync.h>
 #include <sbi.h>
+#include <proc.h>
 
-#define TICK_NUM 10
+// priority 测试需要约 200 个时钟节拍；DEBUG_GRADE 下不能过早触发 EOT panic。
+#define TICK_NUM 1000
 
 static void print_ticks()
 {
@@ -49,7 +51,6 @@ bool trap_in_kernel(struct trapframe *tf)
 void print_trapframe(struct trapframe *tf)
 {
     cprintf("trapframe at %p\n", tf);
-    // cprintf("trapframe at 0x%x\n", tf);
     print_regs(&tf->gpr);
     cprintf("  status   0x%08x\n", tf->status);
     cprintf("  epc      0x%08x\n", tf->epc);
@@ -95,9 +96,7 @@ void print_regs(struct pushregs *gpr)
 
 extern struct mm_struct *check_mm_struct;
 
-//lab3 请补充你在lab3中的代码
 #define CAUSE_CODE_MASK (~((uintptr_t)1 << 63))
-#define SHUTDOWN_AFTER 5
 
 static inline uintptr_t
 instruction_length(uintptr_t epc)
@@ -105,6 +104,7 @@ instruction_length(uintptr_t epc)
     return (*(uint16_t *)epc & 0x3) == 0x3 ? 4 : 2;
 }
 
+//lab6 function1-2 2410959 update interrupt_handler
 void interrupt_handler(struct trapframe *tf)
 {
     uintptr_t cause = tf->cause & CAUSE_CODE_MASK;
@@ -112,27 +112,17 @@ void interrupt_handler(struct trapframe *tf)
     switch (cause)
     {
     case IRQ_S_TIMER:
-    {
-        static int print_count = 0;
         clock_set_next_event();
         ticks++;
-        // 时间片到期：标记当前进程需要重新调度，
-        // 否则一个 while(1) 的用户进程会永远占着 CPU（spin 用例就依赖这个）
         if (current != NULL)
         {
-            current->need_resched = 1;
+            sched_class_proc_tick(current);
         }
         if (ticks % TICK_NUM == 0)
         {
             print_ticks();
-            print_count++;
-            if (print_count >= SHUTDOWN_AFTER)
-            {
-                sbi_shutdown();
-            }
         }
         break;
-    }
     case IRQ_S_SOFT:
         cprintf("Supervisor software interrupt\n");
         break;
@@ -146,7 +136,7 @@ void interrupt_handler(struct trapframe *tf)
     }
 }
 
-//lab5 function1 2410959 update exception_handler
+//lab5 2410959 exception_handler
 void exception_handler(struct trapframe *tf)
 {
     switch (tf->cause)
@@ -160,19 +150,11 @@ void exception_handler(struct trapframe *tf)
         tf->epc += instruction_length(tf->epc);
         break;
     case CAUSE_USER_ECALL:
-        // 必须先把 epc 前移，再进入 syscall 分发。
-        // 原因：fork 时 copy_thread 会复制当前 trapframe，
-        // 如果此时 epc 还没前移，子进程会继承"指向 ecall 本身"的 epc，
-        // 恢复后就会把同一条 ecall 再执行一遍。
         tf->epc += 4;
-        // 分发：系统调用号在 a0，参数在 a1~a5（syscall() 内部处理）
         syscall();
         break;
     default:
         print_trapframe(tf);
-        // 用户态无法恢复的异常（典型是访问非法地址，如 faultread/testbss）。
-        // 打印现场后杀掉该进程，否则 sret 回去会重复触发同一条指令。
-        // 内核态异常只打印现场，不在此处处理。
         if (current != NULL && !trap_in_kernel(tf))
         {
             cprintf("killed by kernel.\n");

@@ -2,7 +2,71 @@
 #include <sync.h>
 #include <proc.h>
 #include <sched.h>
+#include <stdio.h>
 #include <assert.h>
+#include <default_sched.h>
+
+// the list of timer
+static list_entry_t timer_list;
+
+static struct sched_class *sched_class;
+
+static struct run_queue *rq;
+
+static inline void
+sched_class_enqueue(struct proc_struct *proc)
+{
+    if (proc != idleproc)
+    {
+        sched_class->enqueue(rq, proc);
+    }
+}
+
+static inline void
+sched_class_dequeue(struct proc_struct *proc)
+{
+    sched_class->dequeue(rq, proc);
+}
+
+static inline struct proc_struct *
+sched_class_pick_next(void)
+{
+    return sched_class->pick_next(rq);
+}
+
+void sched_class_proc_tick(struct proc_struct *proc)
+{
+    if (proc != idleproc)
+    {
+        sched_class->proc_tick(rq, proc);
+    }
+    else
+    {
+        proc->need_resched = 1;
+    }
+}
+
+static struct run_queue __rq;
+
+void sched_init(void)
+{
+    list_init(&timer_list);
+
+    // 调度算法切换点：RR / FIFO / Stride
+#if defined(LAB6_SCHED_RR)
+    sched_class = &default_sched_class;
+#elif defined(LAB6_SCHED_FIFO)
+    sched_class = &fifo_sched_class;
+#else
+    sched_class = &stride_sched_class;
+#endif
+
+    rq = &__rq;
+    rq->max_time_slice = MAX_TIME_SLICE;
+    sched_class->init(rq);
+
+    cprintf("sched class: %s\n", sched_class->name);
+}
 
 void wakeup_proc(struct proc_struct *proc)
 {
@@ -14,6 +78,10 @@ void wakeup_proc(struct proc_struct *proc)
         {
             proc->state = PROC_RUNNABLE;
             proc->wait_state = 0;
+            if (proc != current)
+            {
+                sched_class_enqueue(proc);
+            }
         }
         else
         {
@@ -23,42 +91,31 @@ void wakeup_proc(struct proc_struct *proc)
     local_intr_restore(intr_flag);
 }
 
-//lab4 请补充你在lab4中的代码
-// schedule - choose the next runnable process with FIFO/round-robin order
-void
-schedule(void)
+//lab4 已回填；lab6 使用 sched_class 调度框架
+void schedule(void)
 {
-    
-    list_entry_t *le, *last;
+    bool intr_flag;
     struct proc_struct *next = NULL;
 
-    bool intr_flag;
     local_intr_save(intr_flag);
     {
-        current->need_resched = 0;//既然已经进入调度，这里先把它关上
+        current->need_resched = 0;
 
-        //遍历链表，（转换指针）如果有next->state == PROC_RUNNABLE就停止
-        // idleproc is not linked in proc_list, so start from the list head.
-        last = (current == idleproc) ? &proc_list : &(current->list_link);
-        le = last;
-        do
+        if (current->state == PROC_RUNNABLE)
         {
-            if ((le = list_next(le)) != &proc_list)
-            {
-                next = le2proc(le, list_link);
-                if (next->state == PROC_RUNNABLE)
-                {
-                    break;
-                }
-            }
-        } while (le != last);
+            sched_class_enqueue(current);
+        }
 
-        // If no runnable process exists, always fall back to idleproc.
-        if (next == NULL || next->state != PROC_RUNNABLE)
+        if ((next = sched_class_pick_next()) != NULL)
+        {
+            sched_class_dequeue(next);
+        }
+
+        if (next == NULL)
         {
             next = idleproc;
         }
-        //到这里选定next
+
         next->runs++;
         if (next != current)
         {
@@ -67,4 +124,3 @@ schedule(void)
     }
     local_intr_restore(intr_flag);
 }
-

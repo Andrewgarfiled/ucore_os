@@ -82,7 +82,7 @@ void kernel_thread_entry(void);
 void forkrets(struct trapframe *tf);
 void switch_to(struct context *from, struct context *to);
 
-//lab4 请补充你在lab4中的代码
+//lab6 function1-1 2411966 update alloc_proc
 // alloc_proc - allocate and initialize a proc_struct
 static struct proc_struct *
 alloc_proc(void)
@@ -111,6 +111,14 @@ alloc_proc(void)
         proc->cptr = NULL;     // 第一个子进程
         proc->optr = NULL;     // 上一个兄弟
         proc->yptr = NULL;     // 下一个兄弟
+
+        // ---- lab6 新增字段：运行队列与 Stride 调度参数 ----
+        proc->rq = NULL;
+        list_init(&(proc->run_link));
+        proc->time_slice = 0;
+        skew_heap_init(&(proc->lab6_run_pool));
+        proc->lab6_stride = 0;
+        proc->lab6_priority = 1;
     }
     return proc;
 }
@@ -1003,6 +1011,21 @@ user_main(void *arg)
     // kernel_execve 成功会 sret 到用户态，不会返回；
     // 能走到这里说明装载失败。
     panic("user_main execve failed.\n");
+}
+
+// For lab6, set the process's priority (bigger value will get more CPU time)
+void
+lab6_set_priority(uint32_t priority)
+{
+    cprintf("set priority to %d\n", priority);
+    if (priority == 0)
+    {
+        current->lab6_priority = 1;
+    }
+    else
+    {
+        current->lab6_priority = priority;
+    }
 }
 
 
